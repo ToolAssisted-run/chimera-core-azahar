@@ -408,9 +408,9 @@ pad = {
 }
 analog = {
     "Circle Pad X": {"Value": "X1 LeftThumbX Axis", "Mult": 1.0, "Deadzone": 0.1},
-    "Circle Pad Y": {"Value": "X1 LeftThumbY Axis", "Mult": 1.0, "Deadzone": 0.1},
+    "Circle Pad Y": {"Value": "X1 LeftThumbY Axis", "Mult": -1.0, "Deadzone": 0.1},
     "C-Stick X": {"Value": "X1 RightThumbX Axis", "Mult": 1.0, "Deadzone": 0.1},
-    "C-Stick Y": {"Value": "X1 RightThumbY Axis", "Mult": 1.0, "Deadzone": 0.1},
+    "C-Stick Y": {"Value": "X1 RightThumbY Axis", "Mult": -1.0, "Deadzone": 0.1},
     "Touch X": {"Value": "WMouse X", "Mult": 1.0, "Deadzone": 0.0},
     "Touch Y": {"Value": "WMouse Y", "Mult": 1.0, "Deadzone": 0.0},
 }
@@ -419,7 +419,9 @@ keybinds = {
         "The console on the keyboard and the first pad: the face buttons where a 3DS has them",
         "(A right, B bottom), the D-pad on the arrows, the Circle Pad and C-Stick on the pad's",
         "sticks, and the touch screen under the mouse: its left button touches, where the",
-        "pointer is on the picture. Motion is left unbound.",
+        "pointer is on the picture. Motion is left unbound. A pad reads its sticks' up as negative",
+        "and the core takes up as positive, as a movie records it: the sticks' up and down are",
+        "multiplied by -1 (chimera#720).",
     ],
     "AllTrollers": {INPUT_NAME: pad},
     "AllTrollersAutoFire": {INPUT_NAME: {}},

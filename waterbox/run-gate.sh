@@ -142,6 +142,17 @@ else
 	report FAIL "the declarations are gen-config.py's" "differs:$drift (run waterbox/gen-config.py)"
 fi
 
+# A gamepad's sticks through the default bindings (chimera#720): Chimera hands
+# a core a pad's y axes negative upwards, as SDL reads them, and the core
+# takes its sticks with up positive, so each y binding multiplies by -1. The
+# check works the values out as Chimera does (tests/check-pad-sticks.py) for
+# each stick pushed up, down, left and right.
+if sticks="$(python3 -I "$here/tests/check-pad-sticks.py" "$here" 2>&1)"; then
+	report PASS "a pad's sticks reach the console as pushed" "$sticks"
+else
+	report FAIL "a pad's sticks reach the console as pushed" "$sticks"
+fi
+
 # No Nintendo key in the package: Azahar's built-in key blob is compiled out.
 # The control: the same symbol listing names the core's own hook, so an empty
 # grep means "not there", not "nm read nothing".

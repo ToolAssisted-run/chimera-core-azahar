@@ -422,3 +422,55 @@ of them: downloadable content and updates.
   made-up content (a title id of your choice: DLC, update), or, with
   `--ncsd`, a decrypted `.cia` of a decrypted dump you have. The gate's
   leg 3c uses both on `drancia.cci`.
+
+## A pad's sticks pushed up are up on the 3DS (2026-12-02, Chimera issue 720)
+
+The same fault as the Vita3K core's (Chimera issue 720): a gamepad's stick
+pushed up reached the 3DS as down, on the Circle Pad and on the C-Stick.
+Chimera hands a core a gamepad's sticks as SDL reads them, with the y axis
+negative upwards. This core declares both sticks with up positive
+(waterbox.config) and hands them on that way (the driver's analog device
+gives y/127, and Azahar's HID takes a positive y as up), but the default
+bindings multiplied both sticks' y by 1, so a pad pushed up recorded -128,
+which is down. The owner decided to fix this core, the PSP core and the Wii
+U core together ("Fix all three", user-decided, 2026-12-02). The bindings
+are written by gen-config.py, and the files it writes were made again from
+it.
+
+**The change.** The default bindings of both sticks' y now multiply them by
+-1. The core itself is not changed: a movie made before plays exactly as it
+did, and a recorded value keeps its meaning, up positive, as the
+declaration says. An older movie made with a pad holds what the pad sent
+then, reversed, and still plays as recorded. Someone who saved their own
+binding for a stick's y keeps it (Chimera keeps a binding that differs from
+the package's), so it stays reversed until they press Flip Axis. A key
+bound to a stick's "positive" side now pushes it down, as Chimera applies
+the multiplier to keys too; none is bound by default.
+
+**The test.** `waterbox/tests/check-pad-sticks.py` works out, as Chimera does
+(gamepads.cpp, bindings.cpp `analogValue`), what the default bindings make
+of each stick pushed all the way up, down, left and right, and checks that
+each lands on the declared side. The test script runs it as "a pad's sticks
+reach the console as pushed".
+
+**Measured.**
+
+- `check-pad-sticks.py` with the bindings as they were fails on both
+  sticks' y: pushed up they record -128, pushed down 127. With the change,
+  both sticks record up +127, down -128, left -128 and right +127.
+- The test script, all of it, with Legend of Dark Witch, Drancia Saga,
+  Mario & Luigi: Superstar Saga + Bowser's Minions and Cars 2 (the
+  binaries already built, `-q`): 86 tests pass, 0 fail, 4 skipped (the
+  builds, as `-q` says; the homebrew's two tests, as there is no
+  devkitARM here; aikatsu, no image here).
+- On the console, Drancia Saga's title menu at frame 700, each input held
+  for 6 frames and the picture taken at frame 760: the Circle Pad at +127
+  (what a pad pushed up records now) gives the same picture as D-pad Up,
+  and at -128 (a pad pushed down) the same picture as D-pad Down. D-pad Up
+  and Down give different pictures, and both differ from no input. So a
+  pad pushed up moves the menu up; with the bindings as they were it
+  recorded -128 and moved it down.
+- Chimera's package contract tests on the package: 25 tests pass, 0 fail.
+
+Not tested: the C-Stick in a game (it is checked through the bindings
+only), and a game played with a real gamepad.
