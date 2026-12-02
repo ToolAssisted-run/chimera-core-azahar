@@ -389,6 +389,42 @@ slots = {
     ],
 }
 
+# Lua functions of the core's own (Chimera issue 711, docs/porting-a-core.md):
+# the game's memory as the game sees it, at its virtual addresses, where the
+# domains are the console's physical memory. wbx-entry.cpp answers them.
+config["luaFunctions"] = [
+    {
+        "name": "read_virtual",
+        "help": text("fn.read_virtual", "Reads the game's memory at its own addresses, as the game, 3GX plugins and "
+                     "Azahar's GDB server see it. It does not change the machine."),
+        "args": [
+            {"name": "address", "type": "int", "help": text("fn.address", "An address the game uses")},
+            {"name": "length", "type": "int", "help": text("fn.length", "How many bytes")},
+        ],
+        "returns": [
+            {"name": "bytes", "type": "bytes", "optional": True,
+             "help": text("fn.read_virtual.bytes", "The bytes, or nil when one of them is not in the game's memory")},
+        ],
+        "example": [0x00100000, 16],
+    },
+    {
+        "name": "write_virtual",
+        "help": text("fn.write_virtual", "Writes bytes into the game's memory at its own addresses. It changes the "
+                     "machine, as a memory write does: the movie does not hold it."),
+        "writes": True,
+        "args": [
+            {"name": "address", "type": "int", "help": text("fn.address", "An address the game uses")},
+            {"name": "bytes", "type": "bytes", "help": text("fn.write_virtual.bytes", "The bytes to write")},
+        ],
+        "returns": [
+            {"name": "written", "type": "bool",
+             "help": text("fn.write_virtual.written", "Whether they were written: not when one of them is not in the game's memory")},
+        ],
+    },
+]
+# a refusal of either: the address is past what a 3DS's 32 bits hold
+text("fn.outside", "That is not an address of the game's memory")
+
 pad = {
     "A": "X, J1 B2, X1 B",
     "B": "Z, J1 B1, X1 A",

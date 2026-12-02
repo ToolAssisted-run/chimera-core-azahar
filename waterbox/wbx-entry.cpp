@@ -32,6 +32,14 @@
 #define WBX_WINDOWS_IMPLEMENTATION
 #include <waterbox_windows.h>
 
+/* Lua functions of this core's own (Chimera issue 711): the game's memory as
+ * the game sees it, at its virtual addresses, beside the console's physical
+ * memory the domains give. waterbox.config declares them ("luaFunctions");
+ * scripts call core.read_virtual and core.write_virtual. Through miniBox's
+ * kit, which keeps everything in memory no state carries. */
+#define WBX_FUNCTIONS_IMPLEMENTATION
+#include <waterbox_functions.h>
+
 namespace
 {
 /* A text a person reads is a key of languages/en.json, each of its
@@ -91,6 +99,37 @@ uint32_t* PictureMemory(size_t pixels)
 }
 
 std::vector<ChimeraAzahar::SaveFile> g_saves;
+
+/* read_virtual(address, length): the bytes the game sees there, nil when one
+ * is not mapped. It only reads: the machine is the same after it, byte for
+ * byte (azahar-driver.h). */
+int ReadVirtualFunction(wbx_fn_call* c)
+{
+  const int64_t at = wbx_fn_int(c, 0), n = wbx_fn_int(c, 1);
+  if (at < 0 || at > 0xFFFFFFFFll || n < 0)
+    return wbx_fn_refuse(c, "fn.outside");
+  if (!ChimeraAzahar::GameMemoryMapped(static_cast<uint32_t>(at), static_cast<uint64_t>(n)))
+  {
+    wbx_fn_put_nil(c);
+    return 0;
+  }
+  if (uint8_t* out = wbx_fn_put_space(c, static_cast<uint32_t>(n)))
+    ChimeraAzahar::ReadGameMemory(static_cast<uint32_t>(at), out, static_cast<uint64_t>(n));
+  return 0;
+}
+
+/* write_virtual(address, bytes): written where the game sees them; false, and
+ * nothing written, when a byte is not mapped. It changes the machine. */
+int WriteVirtualFunction(wbx_fn_call* c)
+{
+  const int64_t at = wbx_fn_int(c, 0);
+  uint32_t n = 0;
+  const uint8_t* bytes = wbx_fn_data(c, 1, &n);
+  if (at < 0 || at > 0xFFFFFFFFll)
+    return wbx_fn_refuse(c, "fn.outside");
+  wbx_fn_put_bool(c, ChimeraAzahar::WriteGameMemory(static_cast<uint32_t>(at), bytes, n));
+  return 0;
+}
 }  // namespace
 
 extern "C" {
@@ -103,6 +142,8 @@ ECL_EXPORT const char* GetLoadError(void)
 ECL_EXPORT int Init(void)
 {
   g_loadError[0] = '\0';
+  wbx_functions_add("read_virtual", ReadVirtualFunction);
+  wbx_functions_add("write_virtual", WriteVirtualFunction);
 
   // An optional log level, as a mounted file (a guest has no environment):
   // 0 trace .. 5 critical. Diagnostics only; never part of a project.

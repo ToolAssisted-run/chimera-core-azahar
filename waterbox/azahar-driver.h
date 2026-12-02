@@ -118,4 +118,21 @@ struct SaveFile
   std::vector<uint8_t> bytes;
 };
 std::vector<SaveFile> ExportSaveData();
+
+// The game's memory as the game sees it: its own virtual addresses, as 3GX
+// plugins and Azahar's GDB server read it, where the domains above are the
+// console's physical memory (Chimera issue 711). The game is the process
+// running an application's (or a demo's) program; no game, nothing mapped.
+// Pages the OpenGL renderer keeps a copy of are read from the console's memory
+// as it is now, never by having the renderer write its copy back first, as
+// Azahar's own ReadBlock does: that would make a script's reading change the
+// machine. Every frame ends with the renderer's pictures written back anyway.
+/// Whether every byte of [vaddr, vaddr + n) is mapped in the game's memory.
+bool GameMemoryMapped(uint32_t vaddr, uint64_t n);
+/// Its bytes into `out`; false, and nothing read, when a byte is not mapped.
+bool ReadGameMemory(uint32_t vaddr, uint8_t* out, uint64_t n);
+/// Bytes written there, through Azahar's WriteBlock, which tells the renderer
+/// its copy is old, and the CPUs forget code they translated from there;
+/// false, and nothing written, when a byte is not mapped.
+bool WriteGameMemory(uint32_t vaddr, const uint8_t* data, uint64_t n);
 }  // namespace ChimeraAzahar

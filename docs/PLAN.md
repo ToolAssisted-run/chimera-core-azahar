@@ -474,3 +474,51 @@ reach the console as pushed".
 
 Not tested: the C-Stick in a game (it is checked through the bindings
 only), and a game played with a real gamepad.
+
+## The game's memory, as Lua functions (user-decided, 2026-12-02, chimera#711)
+
+The domains (FCRAM, VRAM, Config Memory, Shared Page) are the console's
+physical memory, as its kernel sees it. A script usually wants the memory as
+the game sees it: its own virtual addresses, as 3GX plugins and Azahar's GDB
+server read it. Chimera's owner decided that a core may give scripts Lua
+functions of its own ("allow cores to specify core-specific lua functions via
+Chimera's core interface"), and this core gives two:
+
+- `core.read_virtual(address, length)`: the bytes at the game's address, or
+  nil when one of them is not mapped. It does not change the machine.
+- `core.write_virtual(address, bytes)`: writes them there, and says whether
+  it did (not when a byte is not mapped). It changes the machine, as a memory
+  write from a script does: the stored states after that frame are dropped,
+  and the movie does not hold it.
+
+They are declared in `waterbox.config` (`luaFunctions`, written by
+`gen-config.py`) and answered in `wbx-entry.cpp` through miniBox's kit,
+`waterbox_functions.h`. The work is the driver's (`azahar-driver.cpp`,
+"the game's own memory"):
+
+- The game is the process running an application's or a demo's program
+  (title category 0x00040000 or 0x00040002).
+- A page is found in that process's page table. Azahar's own `ReadBlock`
+  asks the OpenGL renderer to write back its copy of a page it caches (the
+  linear heap, VRAM) before reading it (`RasterizerFlushVirtualRegion`, in
+  `memory.cpp`; checked in upstream's source on 2026-12-02). That changes the
+  renderer's state, so a script that reads would change the machine. The
+  driver reads such a page from the console's memory as it is, without the
+  flush, as the domains are read. Every frame already ends with the
+  renderer's pictures written back.
+- Azahar's own lookup of a physical address keeps the last region it found
+  in the machine's memory (`GetPhysMemRegionInfo`, in `memory.cpp`), so a
+  read that looked VRAM up changed 4 bytes of every later state: the gate's
+  opengl-hw leg found it on 2026-12-02. The driver finds VRAM once, at boot,
+  and a read looks nothing up.
+- A write goes through Azahar's `WriteBlock`, which tells the renderer its
+  copy is old, and each CPU forgets the code it translated from there, as
+  the GDB server does after a write.
+
+The gate (leg 5b) checks, on Drancia: the code's first bytes as read are
+bytes the FCRAM domain holds; address 0 reads nil; a read past 32 bits is
+refused in the core's words; a write is read back; `chimera-run
+--check-functions` finds the state the same after the example read, byte
+for byte; and under opengl-hw a 64 KiB read of what the GPU draws (VRAM or a
+linear heap, whichever the game maps) leaves the final state of a run byte
+for byte as a run without it.

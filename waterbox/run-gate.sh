@@ -611,6 +611,48 @@ else
 	report SKIP "the engine leg" "no drancia.cci, chimera-run or package"
 fi
 
+# ------------------------------------- 5b. the game's memory, as Lua functions
+# The core's own Lua functions (Chimera issue 711): the game's memory at its
+# own addresses. Where Drancia's run ends, --check-functions calls
+# read_virtual with its example (the start of the game's code) and the state
+# is the same after it, byte for byte; the 16 bytes read there are bytes the
+# FCRAM domain holds, as the game's code is in the console's memory; address
+# 0, which nothing maps, reads nil; past 32 bits is refused; write_virtual's
+# bytes are read back. The opengl-hw leg below reads where the renderer keeps
+# copies of what the GPU draws.
+if [ -f "$roms/drancia.cci" ] && [ -x "$run" ] && [ -f "$pkg" ]; then
+	crun_game "$pkg" "$roms/drancia.cci" "$work/engine.movie" --dump FCRAM="$work/fn-fcram.bin" \
+		--call-function read_virtual '[1048576, 16]' --call-function read_virtual '[0, 4]' \
+		--call-function write_virtual '[1048576, "0102030405060708"]' --call-function read_virtual '[1048576, 8]' \
+		--check-functions > "$work/fn.out" 2>&1
+	if python3 - "$work/fn.out" "$work/fn-fcram.bin" <<'PY'
+import sys
+lines = [l.split() for l in open(sys.argv[1], errors="replace") if l.startswith("function ")]
+got = [l[2:] for l in lines if l[1] == "read_virtual"]
+wrote = [l[2:] for l in lines if l[1] == "write_virtual"]
+fcram = open(sys.argv[2], "rb").read()
+checks = open(sys.argv[1], errors="replace").read()
+ok = (len(got) == 3 and got[0][0] == "bytes" and len(got[0][1]) == 32 and bytes.fromhex(got[0][1]) in fcram
+      and got[1] == ["nil"] and wrote == [["bool", "true"]] and got[2] == ["bytes", "0102030405060708"]
+      and "check-function read_virtual ok: the machine is as it was" in checks)
+sys.exit(0 if ok else "read %s, wrote %s" % (got, wrote))
+PY
+	then
+		report PASS "drancia: the game's memory through core.read_virtual" "the code's bytes are FCRAM's; nothing at 0; a write read back; a read leaves the state as it was"
+	else
+		report FAIL "drancia: the game's memory through core.read_virtual" "see build/gate/fn.out"
+	fi
+	if crun_game "$pkg" "$roms/drancia.cci" "$work/engine.movie" --call-function read_virtual '[4294967296, 16]' > "$work/fn-past.out" 2>&1; then
+		report FAIL "a read past 32 bits is refused" "see build/gate/fn-past.out"
+	elif grep -q "That is not an address of the game's memory" "$work/fn-past.out"; then
+		report PASS "a read past 32 bits is refused" "in the core's own words"
+	else
+		report FAIL "a read past 32 bits is refused" "see build/gate/fn-past.out"
+	fi
+else
+	report SKIP "the game's memory through Lua functions" "no drancia.cci, chimera-run or package"
+fi
+
 # ------------------------------------------------ 6. the GPU bridge (opengl-hw)
 # The OpenGL renderer through miniBox's GPU bridge, on the headless EGL context
 # the host half makes (Mesa's llvmpipe here, which is what makes the legs
@@ -677,6 +719,33 @@ if [ -f "$roms/drancia.cci" ] && [ -x "$run" ] && [ -f "$pkg" ]; then
 		report PASS "drancia: 760 frames in the engine on the GPU" "$(grep -o 'Core Profile.*' "$work/engine-gl.out" | head -1 | cut -c1-40)"
 	else
 		report FAIL "drancia: 760 frames in the engine on the GPU" "see build/gate/engine-gl.out"
+	fi
+	# Reading where the renderer keeps copies of what the GPU draws (VRAM, the
+	# linear heap) must not have it write them back (Chimera issue 711; Azahar's
+	# own ReadBlock would): the first of those the game maps is read, 64 KiB,
+	# where the run ends, and a state saved after the read is the state saved
+	# before it, byte for byte. Both are of one run: two runs on the GPU need not
+	# leave the same state (the renderer keeps which context it drew on). The
+	# control: two states saved with nothing between them are the same.
+	crun_game "$pkg" "$roms/drancia.cci" "$work/engine.movie" --gpu --settings '{"renderer":"opengl-hw"}' \
+		--call-function read_virtual '[520093696, 4096]' --call-function read_virtual '[335544320, 4096]' \
+		--call-function read_virtual '[805306368, 4096]' > "$work/fn-gl-probe.out" 2>&1
+	glat=$(awk '/^function read_virtual/ { n++; if ($3 == "bytes" && !found) { found = 1; print (n == 1 ? 520093696 : n == 2 ? 335544320 : 805306368) } }' "$work/fn-gl-probe.out")
+	if [ -z "$glat" ]; then
+		report FAIL "drancia: a read of what the GPU draws leaves the machine (opengl-hw)" "nothing mapped at VRAM or the linear heaps; see build/gate/fn-gl-probe.out"
+	else
+		crun_game "$pkg" "$roms/drancia.cci" "$work/engine.movie" --gpu --settings '{"renderer":"opengl-hw"}' \
+			--save-state 759="$work/fn-gl-a0.state" --final-state "$work/fn-gl-a1.state" > "$work/fn-gl-a.out" 2>&1
+		crun_game "$pkg" "$roms/drancia.cci" "$work/engine.movie" --gpu --settings '{"renderer":"opengl-hw"}' \
+			--save-state 759="$work/fn-gl-b0.state" --call-function read_virtual "[$glat, 65536]" \
+			--final-state "$work/fn-gl-b1.state" > "$work/fn-gl-b.out" 2>&1
+		if [ -s "$work/fn-gl-a0.state" ] && cmp -s "$work/fn-gl-a0.state" "$work/fn-gl-a1.state" \
+			&& grep -q "^function read_virtual bytes" "$work/fn-gl-b.out" && [ -s "$work/fn-gl-b0.state" ] \
+			&& cmp -s "$work/fn-gl-b0.state" "$work/fn-gl-b1.state"; then
+			report PASS "drancia: a read of what the GPU draws leaves the machine (opengl-hw)" "64 KiB at $(printf '0x%08X' "$glat"), the state byte for byte"
+		else
+			report FAIL "drancia: a read of what the GPU draws leaves the machine (opengl-hw)" "see build/gate/fn-gl-a.out and fn-gl-b.out"
+		fi
 	fi
 fi
 

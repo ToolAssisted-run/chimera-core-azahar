@@ -36,6 +36,7 @@
 #include "core/hle/service/fs/fs_user.h"
 #include "core/hle/kernel/config_mem.h"
 #include "core/hle/kernel/kernel.h"
+#include "core/hle/kernel/process.h"
 #include "core/hle/kernel/shared_page.h"
 #include "core/hle/service/service.h"
 #include "core/loader/loader.h"
@@ -59,6 +60,11 @@ namespace
 std::string g_error;
 Machine g_machine;
 bool g_booted = false;
+// Where the console's VRAM is, found once at boot (Chimera issue 711):
+// Azahar's own lookup of a physical address keeps the last region it found
+// in the machine's memory, so looking VRAM up on every read of the game's
+// memory would change the machine.
+u8* g_vram = nullptr;
 bool g_gl = false;          // the OpenGL renderer, through the GPU bridge
 bool g_stateLoaded = false; // StateLoaded since the last frame (see CheckGLContext)
 bool g_frameDone = false;
@@ -665,6 +671,7 @@ bool Init(const Machine& m, const std::string& rom, const std::vector<std::strin
   system.GetAppLoader().ReadProgramId(program_id);
   system.GPU().ApplyPerProgramSettings(program_id);
   system.RegisterCoreLoopThreadId();
+  g_vram = system.Memory().GetPhysicalPointer(Memory::VRAM_PADDR);
   g_booted = true;
   return true;
 }
@@ -829,6 +836,99 @@ std::vector<Domain> Domains()
   d.push_back({"Shared Page", reinterpret_cast<uint8_t*>(&kernel.GetSharedPageHandler().GetSharedPage()),
                static_cast<int64_t>(sizeof(SharedPage::SharedPageDef))});
   return d;
+}
+
+// ---- the game's own memory (Chimera issue 711) ----
+
+namespace
+{
+// The game's process: the one running an application's or a demo's program.
+// A pointer, not a shared one: counting a reference up and down is a write to
+// the machine's memory, and reading must leave it exactly as it was.
+Kernel::Process* GameProcess()
+{
+  if (!g_booted)
+    return nullptr;
+  for (const auto& p : Core::System::GetInstance().Kernel().GetProcessList())
+  {
+    if (!p || !p->codeset)
+      continue;
+    const u32 category = static_cast<u32>(p->codeset->program_id >> 32);
+    if (category == 0x00040000 || category == 0x00040002)
+      return p.get();
+  }
+  return nullptr;
+}
+
+// Where the console's memory holds one page of the game's: null when the page
+// is not mapped. A page the renderer keeps a copy of is in the linear heap or
+// VRAM, where Azahar itself finds it (memory.cpp, GetPointerForRasterizerCache),
+// and is read as it is. Nothing here may write the machine's memory, not even
+// a lookup's cache: VRAM's place is the one found at boot.
+u8* GamePage(Kernel::Process& process, u32 page)
+{
+  auto& table = *process.vm_manager.page_table;
+  auto& mem = Core::System::GetInstance().Memory();
+  const VAddr at = static_cast<VAddr>(page) << Memory::CITRA_PAGE_BITS;
+  switch (table.attributes[page])
+  {
+  case Memory::PageType::Memory:
+    return table.GetPointerArray()[page];
+  case Memory::PageType::MemoryWatchpoint:
+  {
+    const auto it = table.watchpoint_pages_map.find(page);
+    return it == table.watchpoint_pages_map.end() ? nullptr : it->second.memory.GetPtr();
+  }
+  case Memory::PageType::RasterizerCachedMemory:
+  case Memory::PageType::RasterizerCachedMemoryWatchpoint:
+    if (at >= Memory::LINEAR_HEAP_VADDR && at < Memory::LINEAR_HEAP_VADDR_END)
+      return mem.GetFCRAMPointer(at - Memory::LINEAR_HEAP_VADDR);
+    if (at >= Memory::NEW_LINEAR_HEAP_VADDR && at < Memory::NEW_LINEAR_HEAP_VADDR_END)
+      return mem.GetFCRAMPointer(at - Memory::NEW_LINEAR_HEAP_VADDR);
+    if (at >= Memory::VRAM_VADDR && at < Memory::VRAM_VADDR_END)
+      return g_vram ? g_vram + (at - Memory::VRAM_VADDR) : nullptr;
+    return nullptr;
+  default:
+    return nullptr;
+  }
+}
+}  // namespace
+
+bool GameMemoryMapped(uint32_t vaddr, uint64_t n)
+{
+  Kernel::Process* process = GameProcess();
+  if (!process || n > (uint64_t{1} << 32) - vaddr)
+    return false;
+  for (uint64_t page = vaddr >> Memory::CITRA_PAGE_BITS; n > 0 && page <= (vaddr + n - 1) >> Memory::CITRA_PAGE_BITS; page++)
+    if (!GamePage(*process, static_cast<u32>(page)))
+      return false;
+  return true;
+}
+
+bool ReadGameMemory(uint32_t vaddr, uint8_t* out, uint64_t n)
+{
+  if (!GameMemoryMapped(vaddr, n))
+    return false;
+  Kernel::Process& process = *GameProcess();
+  for (uint64_t done = 0; done < n;)
+  {
+    const uint64_t at = vaddr + done;
+    const uint64_t offset = at & Memory::CITRA_PAGE_MASK;
+    const uint64_t take = std::min<uint64_t>(Memory::CITRA_PAGE_SIZE - offset, n - done);
+    std::memcpy(out + done, GamePage(process, static_cast<u32>(at >> Memory::CITRA_PAGE_BITS)) + offset, take);
+    done += take;
+  }
+  return true;
+}
+
+bool WriteGameMemory(uint32_t vaddr, const uint8_t* data, uint64_t n)
+{
+  if (!GameMemoryMapped(vaddr, n))
+    return false;
+  Core::System::GetInstance().Memory().WriteBlock(*GameProcess(), vaddr, data, n);
+  for (u32 i = 0; i < Core::GetNumCores(); i++)
+    Core::GetCore(i).InvalidateCacheRange(vaddr, static_cast<std::size_t>(n));
+  return true;
 }
 
 std::vector<SaveFile> ExportSaveData()
