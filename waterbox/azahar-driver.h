@@ -135,4 +135,8 @@ bool ReadGameMemory(uint32_t vaddr, uint8_t* out, uint64_t n);
 /// its copy is old, and the CPUs forget code they translated from there;
 /// false, and nothing written, when a byte is not mapped.
 bool WriteGameMemory(uint32_t vaddr, const uint8_t* data, uint64_t n);
+/// What of it is mapped: (address, length) pairs in address order, at most
+/// `max` of them, into `pairs`; how many there are. A RAM search of the game's
+/// memory covers these alone.
+size_t GameMemoryRanges(int64_t* pairs, size_t max);
 }  // namespace ChimeraAzahar

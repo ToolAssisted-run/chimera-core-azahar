@@ -522,3 +522,13 @@ refused in the core's words; a write is read back; `chimera-run
 for byte; and under opengl-hw a 64 KiB read of what the GPU draws (VRAM or a
 linear heap, whichever the game maps) leaves the final state of a run byte
 for byte as a run without it.
+
+The same memory is a bus as well, "Game Memory" (user-decided, 2026-12-02,
+chimera#711): Chimera's RAM Search, RAM Watch, Hex Editor, freezes, Lua's
+`memory` library and the MCP server's memory tools reach the game's 4 GiB of
+addresses as they reach the domains. `PeekBus`, `PokeBus` and `ReadBus` go
+page by page as `read_virtual` and `write_virtual` do (an unmapped page reads
+0), and `GetBusRanges` says what is mapped, so a RAM search covers that
+alone. The gate (leg 5c) checks the bus reads what `read_virtual` reads, that
+a search names live ranges smaller than 4 GiB, and, under opengl-hw, that
+reading the whole bus leaves the final state of a run byte for byte.

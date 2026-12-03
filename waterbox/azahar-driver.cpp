@@ -931,6 +931,36 @@ bool WriteGameMemory(uint32_t vaddr, const uint8_t* data, uint64_t n)
   return true;
 }
 
+size_t GameMemoryRanges(int64_t* pairs, size_t max)
+{
+  Kernel::Process* process = GameProcess();
+  if (!process)
+    return 0;
+  size_t n = 0;
+  uint64_t start = 0;
+  bool open = false;
+  for (uint64_t page = 0; page <= Memory::PAGE_TABLE_NUM_ENTRIES; page++)
+  {
+    const bool mapped = page < Memory::PAGE_TABLE_NUM_ENTRIES && GamePage(*process, static_cast<u32>(page)) != nullptr;
+    if (mapped && !open)
+    {
+      start = page;
+      open = true;
+    }
+    else if (!mapped && open)
+    {
+      if (n < max)
+      {
+        pairs[2 * n] = static_cast<int64_t>(start << Memory::CITRA_PAGE_BITS);
+        pairs[2 * n + 1] = static_cast<int64_t>((page - start) << Memory::CITRA_PAGE_BITS);
+      }
+      n++;
+      open = false;
+    }
+  }
+  return n < max ? n : max;
+}
+
 std::vector<SaveFile> ExportSaveData()
 {
   std::vector<SaveFile> out;

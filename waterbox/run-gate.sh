@@ -624,7 +624,7 @@ if [ -f "$roms/drancia.cci" ] && [ -x "$run" ] && [ -f "$pkg" ]; then
 	crun_game "$pkg" "$roms/drancia.cci" "$work/engine.movie" --dump FCRAM="$work/fn-fcram.bin" \
 		--call-function read_virtual '[1048576, 16]' --call-function read_virtual '[0, 4]' \
 		--call-function write_virtual '[1048576, "0102030405060708"]' --call-function read_virtual '[1048576, 8]' \
-		--check-functions > "$work/fn.out" 2>&1
+		--check-functions > "$work/fn.out" 2>&1 || true
 	if python3 - "$work/fn.out" "$work/fn-fcram.bin" <<'PY'
 import sys
 lines = [l.split() for l in open(sys.argv[1], errors="replace") if l.startswith("function ")]
@@ -651,6 +651,31 @@ PY
 	fi
 else
 	report SKIP "the game's memory through Lua functions" "no drancia.cci, chimera-run or package"
+fi
+
+# ---------------------------------------- 5c. the game's memory, as a bus
+# The same memory as a bus, "Game Memory" (Chimera issue 711): what Chimera's
+# memory tools and Lua's memory library read. Where Drancia's run ends: 16
+# bytes of the game's code as the bus gives them are what read_virtual gives;
+# a RAM search of the bus covers what is mapped and nothing else (ranges the
+# core names, fewer bytes than the 4 GiB); and, under opengl-hw in the leg
+# below, a state saved after reading the whole bus is the state saved before
+# it, byte for byte.
+if [ -f "$roms/drancia.cci" ] && [ -x "$run" ] && [ -f "$pkg" ]; then
+	crun_game "$pkg" "$roms/drancia.cci" "$work/engine.movie" --dump "Game Memory@100000+10=$work/bus-code.bin" \
+		--call-function read_virtual '[1048576, 16]' --ram-search-bench "Game Memory" > "$work/bus.out" 2>&1 || true
+	code=$(awk '/^function read_virtual bytes/ { print $4; exit }' "$work/bus.out")
+	dumped=$(od -An -tx1 -v "$work/bus-code.bin" 2>/dev/null | tr -d ' \n')
+	if [ -n "$code" ] && [ "$code" = "$dumped" ]; then
+		report PASS "drancia: the Game Memory bus reads what read_virtual reads" "16 bytes of the game's code"
+	else
+		report FAIL "drancia: the Game Memory bus reads what read_virtual reads" "bus $dumped, function $code; see build/gate/bus.out"
+	fi
+	if grep -Eq "^ram-search-bench Game Memory: [1-9][0-9]* live ranges, [0-9]+ of 4294967296 bytes searched, every candidate live" "$work/bus.out"; then
+		report PASS "drancia: a RAM search of Game Memory is of what is mapped" "$(grep -o '[0-9]* live ranges, [0-9]* of' "$work/bus.out" | head -1) 4 GiB"
+	else
+		report FAIL "drancia: a RAM search of Game Memory is of what is mapped" "see build/gate/bus.out"
+	fi
 fi
 
 # ------------------------------------------------ 6. the GPU bridge (opengl-hw)
@@ -729,22 +754,32 @@ if [ -f "$roms/drancia.cci" ] && [ -x "$run" ] && [ -f "$pkg" ]; then
 	# control: two states saved with nothing between them are the same.
 	crun_game "$pkg" "$roms/drancia.cci" "$work/engine.movie" --gpu --settings '{"renderer":"opengl-hw"}' \
 		--call-function read_virtual '[520093696, 4096]' --call-function read_virtual '[335544320, 4096]' \
-		--call-function read_virtual '[805306368, 4096]' > "$work/fn-gl-probe.out" 2>&1
+		--call-function read_virtual '[805306368, 4096]' > "$work/fn-gl-probe.out" 2>&1 || true
 	glat=$(awk '/^function read_virtual/ { n++; if ($3 == "bytes" && !found) { found = 1; print (n == 1 ? 520093696 : n == 2 ? 335544320 : 805306368) } }' "$work/fn-gl-probe.out")
 	if [ -z "$glat" ]; then
 		report FAIL "drancia: a read of what the GPU draws leaves the machine (opengl-hw)" "nothing mapped at VRAM or the linear heaps; see build/gate/fn-gl-probe.out"
 	else
 		crun_game "$pkg" "$roms/drancia.cci" "$work/engine.movie" --gpu --settings '{"renderer":"opengl-hw"}' \
-			--save-state 759="$work/fn-gl-a0.state" --final-state "$work/fn-gl-a1.state" > "$work/fn-gl-a.out" 2>&1
+			--save-state 759="$work/fn-gl-a0.state" --final-state "$work/fn-gl-a1.state" > "$work/fn-gl-a.out" 2>&1 || true
 		crun_game "$pkg" "$roms/drancia.cci" "$work/engine.movie" --gpu --settings '{"renderer":"opengl-hw"}' \
 			--save-state 759="$work/fn-gl-b0.state" --call-function read_virtual "[$glat, 65536]" \
-			--final-state "$work/fn-gl-b1.state" > "$work/fn-gl-b.out" 2>&1
+			--final-state "$work/fn-gl-b1.state" > "$work/fn-gl-b.out" 2>&1 || true
 		if [ -s "$work/fn-gl-a0.state" ] && cmp -s "$work/fn-gl-a0.state" "$work/fn-gl-a1.state" \
 			&& grep -q "^function read_virtual bytes" "$work/fn-gl-b.out" && [ -s "$work/fn-gl-b0.state" ] \
 			&& cmp -s "$work/fn-gl-b0.state" "$work/fn-gl-b1.state"; then
 			report PASS "drancia: a read of what the GPU draws leaves the machine (opengl-hw)" "64 KiB at $(printf '0x%08X' "$glat"), the state byte for byte"
 		else
 			report FAIL "drancia: a read of what the GPU draws leaves the machine (opengl-hw)" "see build/gate/fn-gl-a.out and fn-gl-b.out"
+		fi
+		# the whole Game Memory bus read, every mapped page, the cached ones too:
+		# a state saved after it is the state saved before it
+		crun_game "$pkg" "$roms/drancia.cci" "$work/engine.movie" --gpu --settings '{"renderer":"opengl-hw"}' \
+			--save-state 759="$work/fn-gl-c0.state" --final-buses "$work/fn-gl-buses.txt" --final-state "$work/fn-gl-c1.state" > "$work/fn-gl-c.out" 2>&1 || true
+		if grep -q "^Game Memory [0-9a-f]* 4294967296$" "$work/fn-gl-buses.txt" 2>/dev/null && [ -s "$work/fn-gl-c0.state" ] \
+			&& cmp -s "$work/fn-gl-c0.state" "$work/fn-gl-c1.state"; then
+			report PASS "drancia: reading all of Game Memory leaves the machine (opengl-hw)" "the state byte for byte"
+		else
+			report FAIL "drancia: reading all of Game Memory leaves the machine (opengl-hw)" "see build/gate/fn-gl-c.out"
 		fi
 	fi
 fi

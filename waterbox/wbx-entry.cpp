@@ -435,6 +435,84 @@ ECL_EXPORT int GetVsyncDenominator(void)
   return 4481136;
 }
 
+/* The game's memory as a bus (Chimera issue 711): "Game Memory", the game's
+ * 4 GiB of addresses, as the game, 3GX plugins and Azahar's GDB server see
+ * them, read and written page by page as read_virtual and write_virtual do
+ * (azahar-driver.h): a page the renderer keeps a copy of is read as the
+ * console's memory holds it, never written back first. RAM Search, RAM
+ * Watch, the Hex Editor, freezes and Lua's memory library reach it as they
+ * reach the domains; GetBusRanges says what is mapped, so a search covers
+ * that alone. What a tool reads is kept in invisible memory. */
+namespace
+{
+constexpr int64_t kGameBusSize = int64_t{1} << 32;
+constexpr size_t kGameRanges = 4096;
+ECL_INVISIBLE uint8_t g_busRun[65536];
+ECL_INVISIBLE int64_t g_busRanges[2 * kGameRanges + 2];
+}  // namespace
+
+ECL_EXPORT int32_t GetBusCount(void)
+{
+  return 1;
+}
+
+ECL_EXPORT const char* GetBusName(int32_t b)
+{
+  return b == 0 ? "Game Memory" : "";
+}
+
+ECL_EXPORT int64_t GetBusSize(int32_t b)
+{
+  return b == 0 ? kGameBusSize : 0;
+}
+
+ECL_EXPORT int32_t GetBusWritable(int32_t b)
+{
+  return b == 0 ? 1 : 0;
+}
+
+// a 32-bit address: one past 2 GiB comes as a negative number, the same bits
+ECL_EXPORT int32_t PeekBus(int32_t b, int32_t addr)
+{
+  uint8_t v = 0;
+  if (b == 0)
+    ChimeraAzahar::ReadGameMemory(static_cast<uint32_t>(addr), &v, 1);
+  return v;
+}
+
+ECL_EXPORT void PokeBus(int32_t b, int32_t addr, int32_t value)
+{
+  const uint8_t v = static_cast<uint8_t>(value);
+  if (b == 0)
+    ChimeraAzahar::WriteGameMemory(static_cast<uint32_t>(addr), &v, 1);
+}
+
+// up to 64 KiB at once; what is not mapped reads as 0, as PeekBus reads it
+ECL_EXPORT const uint8_t* ReadBus(int32_t b, int64_t addr, int32_t len)
+{
+  if (b != 0 || len < 0 || len > static_cast<int32_t>(sizeof g_busRun) || addr < 0 || addr + len > kGameBusSize)
+    return nullptr;
+  for (int32_t done = 0; done < len;)
+  {
+    const int64_t at = addr + done;
+    const int32_t take = static_cast<int32_t>(std::min<int64_t>(4096 - (at & 4095), len - done));
+    if (!ChimeraAzahar::ReadGameMemory(static_cast<uint32_t>(at), g_busRun + done, static_cast<uint64_t>(take)))
+      std::memset(g_busRun + done, 0, static_cast<size_t>(take));
+    done += take;
+  }
+  return g_busRun;
+}
+
+ECL_EXPORT const int64_t* GetBusRanges(int32_t b)
+{
+  if (b != 0)
+    return nullptr;
+  const size_t n = ChimeraAzahar::GameMemoryRanges(g_busRanges, kGameRanges);
+  g_busRanges[2 * n] = 0;
+  g_busRanges[2 * n + 1] = 0;
+  return g_busRanges;
+}
+
 ECL_EXPORT int GetMemoryDomainCount(void)
 {
   return static_cast<int>(ChimeraAzahar::Domains().size());
