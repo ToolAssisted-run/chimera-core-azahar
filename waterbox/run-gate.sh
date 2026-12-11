@@ -678,6 +678,32 @@ if [ -f "$roms/drancia.cci" ] && [ -x "$run" ] && [ -f "$pkg" ]; then
 	fi
 fi
 
+# ------------------------------------------------ 5d. turbo states (homebrew)
+# Chimera's Turbo seek runs frames without drawing them and stores states on
+# the way: each must be the same bytes as a state stored after the same frames
+# drawn (chimera-run --check-turbo-states). The test program's top screen
+# changes every frame; Down is held from frame 300.
+if [ -f "$hbdir/chimera-test.3dsx" ] && [ -x "$run" ] && [ -f "$pkg" ]; then
+	python3 - "$work/turbo.movie" <<'PY'
+import sys
+lines = []
+for f in range(600):
+    b = ['.'] * 15
+    if 299 <= f < 305:
+        b[5] = 'D'
+    lines.append('|' + ''.join('%5d,' % v for v in (0, 0, 0, 0, 32768, 32768)) + ''.join(b) + '|')
+open(sys.argv[1], 'w').write('\n'.join(lines) + '\n')
+PY
+	if crun_game "$pkg" "$hbdir/chimera-test.3dsx" "$work/turbo.movie" --check-turbo-states 200,400,600 \
+		> "$work/turbo.out" 2>&1 && [ "$(grep -c '^turbo-states frame [0-9]*: the same' "$work/turbo.out")" -eq 3 ]; then
+		report PASS "chimera-test: turbo states" "states at frames 200, 400 and 600 are the same bytes drawn or not"
+	else
+		report FAIL "chimera-test: turbo states" "$(grep -m1 'differs' "$work/turbo.out"); see build/gate/turbo.out"
+	fi
+else
+	report SKIP "chimera-test: turbo states" "needs the test program, chimera-run and the package"
+fi
+
 # ------------------------------------------------ 6. the GPU bridge (opengl-hw)
 # The OpenGL renderer through miniBox's GPU bridge, on the headless EGL context
 # the host half makes (Mesa's llvmpipe here, which is what makes the legs

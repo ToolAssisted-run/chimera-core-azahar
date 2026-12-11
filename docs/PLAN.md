@@ -532,3 +532,30 @@ page by page as `read_virtual` and `write_virtual` do (an unmapped page reads
 alone. The gate (leg 5c) checks the bus reads what `read_virtual` reads, that
 a search names live ranges smaller than 4 GiB, and, under opengl-hw, that
 reading the whole bus leaves the final state of a run byte for byte.
+
+## 2026-12-11: the test script runs Chimera's turbo states check
+
+Chimera's Turbo seek runs frames without drawing them
+(`SetRenderingEnabled(0)`) and stores states on the way. Such a state must
+be the same bytes as one stored after the same frames drawn, or TAStudio's
+state history check reports it as bad. The owner decided that every core's
+test script checks this (user-decided, 2026-12-10). This core already
+passes: it draws every frame whatever it is told (`video.drawEveryFrame`),
+and the picture's size it hands out (`g_vw`, `g_vh` in `wbx-entry.cpp`,
+written only when Chimera asks for it) is set once, at `Init`, from the
+settings, so a frame not asked about cannot leave an older one in a state.
+
+`run-gate.sh` (leg 5d) now runs `chimera-run --check-turbo-states
+200,400,600` on the test program (`tests/homebrew`, whose top screen
+changes every frame), with the default renderer, and fails when a frame
+differs. It ran against the published package of this commit
+(nightly-2026-12-04, fe0672e9), through the gate's own lines with its
+helpers, not the whole gate: the same at all three frames, states of about
+152.8 MB, about 10 s for the check's four runs. Run under opengl-hw instead
+it failed, naming 25 bytes, which is how the test was seen to fail. Those
+bytes are not the picture: each of the check's runs starts from a load,
+and after a load the GPU bridge gives the core a new GL context, with a new
+id (`g_glContext`) and new GL object numbers (`g_name_marks`). Two runs in
+new processes, one drawn and one not, stored states at frame 400 that
+differ only in the 8 bytes two drawn runs also differ in. So the check
+runs with the default renderer here.
