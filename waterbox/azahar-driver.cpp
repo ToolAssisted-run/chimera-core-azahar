@@ -18,6 +18,8 @@
 #include "chimera-fs-host.h"
 #include "gl-shim.h"
 
+#include <emulibc.h>  // ECL_INVISIBLE
+
 #include "audio_core/audio_types.h"
 #include "common/file_util.h"
 #include "common/logging/backend.h"
@@ -683,10 +685,18 @@ bool Init(const Machine& m, const std::string& rom, const std::vector<std::strin
 // one, where the host mints a new id on every load). Between frames nothing is
 // mid-draw, so the whole renderer is thrown away and made again; its caches
 // fill back up from the console's memory, which holds everything the GPU drew
-// because every frame ends with a flush (below). The remembered id lives in the
-// machine's memory like the names, and a stored 0 cannot vouch for anything once
-// a state has been loaded (chimera issue 126, the Dolphin note).
-uint64_t g_glContext = 0;
+// because every frame ends with a flush (below). A stored 0 cannot vouch for
+// anything once a state has been loaded (chimera issue 126, the Dolphin note).
+//
+// The remembered id is in no state (ECL_INVISIBLE). Chimera mints a new id on
+// every load, so a state holding it was different after each load of the same
+// state, and Chimera's turbo states check, which compares states stored after
+// two loads, could never pass with the GPU renderer (Chimera, 2026-12-11).
+// Out of the state, after a load it still holds the id from before the load,
+// which is never the new one, in this process; in a fresh process it holds the
+// id this process booted with, or 0 with the load flag set: the renderer is
+// made again either way.
+ECL_INVISIBLE uint64_t g_glContext = 0;
 
 void CheckGLContext()
 {
