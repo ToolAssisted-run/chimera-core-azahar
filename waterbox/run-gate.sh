@@ -703,6 +703,26 @@ PY
 else
 	report SKIP "chimera-test: turbo states" "needs the test program, chimera-run and the package"
 fi
+# The same on the card's renderer (opengl-hw), through the GPU bridge: Mesa's
+# llvmpipe where there is no card. After every load the bridge gives the core
+# a new GL context, so this also holds the context id out of the state
+# (g_glContext, ECL_INVISIBLE).
+if [ -f "$hbdir/chimera-test.3dsx" ] && [ -x "$run" ] && [ -f "$pkg" ]; then
+	if crun_game "$pkg" "$hbdir/chimera-test.3dsx" "$work/turbo.movie" --gpu --settings '{"renderer":"opengl-hw"}' \
+		--check-turbo-states 200,400,600 > "$work/turbo-gl.out" 2>&1 \
+		&& ! grep -q "^chimera gl: no context" "$work/turbo-gl.out" \
+		&& [ "$(grep -c '^turbo-states frame [0-9]*: the same' "$work/turbo-gl.out")" -eq 3 ]; then
+		report PASS "chimera-test: turbo states (opengl-hw)" "the same at frames 200, 400 and 600 on the GPU bridge"
+	elif grep -q "^chimera gl: no context" "$work/turbo-gl.out"; then
+		# with no context the renderer falls back to software, and the check
+		# above proved nothing about the bridge
+		report SKIP "chimera-test: turbo states (opengl-hw)" "this computer gives the GPU bridge no GL context"
+	else
+		report FAIL "chimera-test: turbo states (opengl-hw)" "$(grep -m1 'differs\|chimera-run: ' "$work/turbo-gl.out" | cut -c1-110); see build/gate/turbo-gl.out"
+	fi
+else
+	report SKIP "chimera-test: turbo states (opengl-hw)" "needs the test program, chimera-run and the package"
+fi
 
 # ------------------------------------------------ 6. the GPU bridge (opengl-hw)
 # The OpenGL renderer through miniBox's GPU bridge, on the headless EGL context

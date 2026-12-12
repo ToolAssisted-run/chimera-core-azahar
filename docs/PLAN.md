@@ -559,3 +559,27 @@ id (`g_glContext`) and new GL object numbers (`g_name_marks`). Two runs in
 new processes, one drawn and one not, stored states at frame 400 that
 differ only in the 8 bytes two drawn runs also differ in. So the check
 runs with the default renderer here.
+
+## 2026-12-12: the turbo states check on the GPU bridge too
+
+With the GL context id out of the state (`g_glContext`, 5504f48) and
+Chimera 99aae0d5, which gives a core the same GL names after every load of
+one state, the check passes under opengl-hw as well. `run-gate.sh` (leg 5d)
+now runs it a second time on the test program, with `--gpu` and
+`{"renderer":"opengl-hw"}`, at frames 200, 400 and 600, and fails when a
+frame differs. It needs no game. Where the computer gives the bridge no GL
+context it says SKIP: there opengl-hw falls back to the software renderer
+and the check passes without proving anything about the bridge (seen with
+EGL's list of drivers pointed at nothing: the same states as software).
+
+Measured on jaffanator01 (chimera-dev, Chimera 99aae0d5, llvmpipe from Mesa
+25.2.8: software GL, no real card), test program built with devkitARM's
+image at the version the workflow names:
+
+| | Result |
+|---|---|
+| The check, opengl-hw, the published package (nightly-2026-12-04, fe0672e9, before 5504f48) | differs at all three frames: `g_glContext`, 8 bytes |
+| The check, opengl-hw, this commit's package | the same (states of about 183.5 MB; 7.2 s for the check's four runs) |
+| The check, default renderer | the same (about 152.8 MB; 10.3 s) |
+| `run-gate.sh` | 18 passed, 0 failed, 16 skipped (games) |
+| Contract tests | 0 failed |
