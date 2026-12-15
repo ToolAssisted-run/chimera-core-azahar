@@ -142,8 +142,25 @@ failed is the bar. Logs are in `build/gate/`.
   `configure-flags.sh` is sourced and is 100644. Prose is plain ASCII.
 - Commit messages: a type prefix with an optional scope (`feat(gpu):`,
   `fix(gate):`, `docs(plan):`, `test(gate):`, `ci:`, `build:`), then a
-  sentence in lower case that says what is now true. The body says what was
-  wrong, what was measured and what the gate printed.
+  sentence in lower case that says what is now true. The body opens with
+  two lines for the people who use Chimera, as Chimera's own `AGENTS.md`
+  asks (chimera#822):
+
+  ```
+  For TASers: <one or two plain sentences: what changes for someone making
+  a TAS, and why it matters>
+  Impact: <Update now | Worth updating | Minor | Internal>
+  ```
+
+  `Update now` is for a change without which a movie may desync or fail to
+  replay, work may be lost, or the core crashes; `Worth updating` for a fix
+  or a feature people will notice; `Minor` for a rare case or a small
+  polish; `Internal` when nothing changes for users. Begin the sentence
+  with a capital letter: this core's nightly release notes list it as
+  written, and a commit without both lines is listed under "Not
+  described". Then the body says what was wrong, what was measured and
+  what the gate printed. A commit ends with its body: no `Co-Authored-By`,
+  assistant or session lines.
 - Do not edit `.github/workflows` unless the task is the workflow.
 
 ## Where to read more
