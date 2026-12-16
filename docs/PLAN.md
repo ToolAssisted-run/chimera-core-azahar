@@ -583,3 +583,35 @@ image at the version the workflow names:
 | The check, default renderer | the same (about 152.8 MB; 10.3 s) |
 | `run-gate.sh` | 18 passed, 0 failed, 16 skipped (games) |
 | Contract tests | 0 failed |
+
+## Dead-name reclamation verified against miniBox live-name bitsets (2026-12-16)
+
+Built against miniBox `c655054` and Chimera `fc46f70d` (PR #845), which
+keeps live OpenGL name bitsets in guest memory and returns deleted names up
+to each kind's mark. No changes to Azahar's own code were required because
+its context rebuild already deletes all OpenGL objects before recreating
+the renderer; the +2 textures, +1 framebuffer, and +1 program per load
+seen before were reclaimed holes from temporary names.
+
+**Tested** on Linux x86-64:
+
+- **NVIDIA GeForce GTX 1060 6GB, 100 chained savestate loads (30 drawn
+  frames each) after frame 600 on two 3DS titles:** all eight OpenGL name
+  kinds stayed flat from load 1 to load 100 (title 1: `texture=23->15`,
+  `buffer=6`, `framebuffer=8->8`, `renderbuffer=1`, `sampler=6->5`,
+  `vertexarray=4`, `pipeline=1`, `program=14->12`, `reserveNames` mean
+  0.033 ms / max 0.052 ms; title 2: `texture=29->24` and flat at
+  `texture=24, buffer=6, framebuffer=12, renderbuffer=1, sampler=6,
+  vertexarray=4, pipeline=1, program=15` across loads 2..100, `reserveNames`
+  mean 0.034 ms / max 0.039 ms).
+- **Pixel check (title 1, post-load settle probe):** 0.00% of pixels
+  differed across 20 drawn frames after load, and frames 1..4 matched the
+  prior published package bit-for-bit.
+- **Test scripts:** Chimera's contract test suite (`test-packages`) passed
+  all 28 checks (0 failed); `waterbox/build-native.sh` + `native.mk` built
+  with `JOBS=32`; `waterbox/run-gate.sh -q` passed 4, 0 failed, 21 skipped
+  (devkitARM homebrew and external 3DS dumps were not in `tests/roms-local`).
+
+**Not proved.** External commercial dumps and homebrew in `run-gate.sh` were
+not run locally (CI builds and tests the homebrew program with devkitARM);
+Windows and macOS were not run.
